@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>단순계산기 · Supabase</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script defer src="https://unpkg.com/@supabase/supabase-js@2.47.10/dist/umd/supabase.min.js"></script>
+  <style>
+    table { border-collapse: collapse; }
+    th, td { border-color: #eee; }
+    input[type="number"]::-webkit-outer-spin-button,
+    input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type="number"] { -moz-appearance: textfield; }
+  </style>
+</head>
+<body class="bg-gray-50">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    /* -------- 라우터 -------- */
+    function useHashRoute() {
+      const [hash, setHash] = useState(window.location.hash || "#/app");
+      useEffect(() => {
+        const onHash = () => setHash(window.location.hash || "#/app");
+        window.addEventListener("hashchange", onHash);
+        return () => window.removeEventListener("hashchange", onHash);
+      }, []);
+      return hash.replace(/^#/, "");
+    }
+
+    /* -------- 로컬스토리지 -------- */
+    const LS_CFG = "simple-calc-supa-config-v1";
+    const LS_PIN = "simple-calc-admin-pin-v1";
+    const readJSON = (k, f) => { try { const t = localStorage.getItem(k); return t ? JSON.parse(t) : f; } catch { return f; } };
+    const writeJSON = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+    const readCfg = () => readJSON(LS_CFG, { url: "", anonKey: "" });
+    const writeCfg = (c) => writeJSON(LS_CFG, c);
+    const readPIN = () => localStorage.getItem(LS_PIN) || "";
+    const writePIN = (p) => localStorage.setItem(LS_PIN, p || "");
+
+    /* -------- Supabase -------- */
+    let supa = null;
+    function getSupabase() {
+      const cfg = readCfg();
+      if (!cfg.url || !cfg.anonKey) return null;
+      if (supa) return supa;
+      supa = window.supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: false } });
+      return supa;
+    }
+
+    /* -------- Admin 페이지 -------- */
+    function Admin() {
+      const [cfg, setCfg] = useState(readCfg());
+      const [pin, setPin] = useState(readPIN());
+      const [rows, setRows] = useState([]);
+      const [info, setInfo] = useState("");
+
+      useEffect(() => writeCfg(cfg), [cfg]);
+      useEffect(() => writePIN(pin), [pin]);
+
+      const load = async () => {
+        const sb = getSupabase(); if (!sb) return setInfo("Supabase 설정 필요");
+        const { data, error } = await sb.from("plans").select("*").order("updated_at", { ascending: false });
+        if (error) setInfo("불러오기 실패: " + error.message);
+        else { setRows(data || []); setInfo(`불러오기: ${data?.length || 0}건`); }
+      };
+      useEffect(() => { load(); }, [cfg.url, cfg.anonKey]);
+
+      const addRow = () => setRows(r => [{ device:"", carrier:"LGU+", entryType:"번호이동", source:"", msrp:0, carrierSubsidy:0, channelSubsidy:0 }, ...r]);
+      const saveAll = async () => {
+        const sb = getSupabase(); if (!sb) return alert("Supabase 설정 먼저!");
+        const clean = rows.map(r => ({
+          id: r.id || undefined,
+          device: r.device || null,
+          carrier: r.carrier || null,
+          entryType: r.entryType || null,
+          source: r.source || null,
+          msrp: Number(r.msrp || 0),
+          carrierSubsidy: Number(r.carrierSubsidy || 0),
+          channelSubsidy: Number(r.channelSubsidy || 0),
+        }));
+        const { data, error } = await sb.from("plans").upsert(clean).select();
+        if (error) return alert("저장 실패: " + error.message);
+        setRows(data || []); setInfo(`저장 완료: ${data?.length || 0}건`);
+      };
+
+      const removeRow = async (id, idx) => {
+        const sb = getSupabase(); if (!sb) return;
+        if (id) { await sb.from("plans").delete().eq("id", id); }
+        setRows(r => r.filter((_, i) => i !== idx));
+      };
+
+      /* --- PIN 세팅/로그인 --- */
+      if (!pin) {
+        const [p, setP] = useState("");
+        return (
+          <div>PIN 설정 화면</div>
+        );
+      }
+
+      return (
+        <div className="p-6">
+          <h1>Admin</h1>
+          <button onClick={addRow}>행 추가</button>
+          <button onClick={saveAll}>저장</button>
+          <table border="1">
+            <thead><tr><th>단말기명</th><th>통신사</th><th>개통유형</th><th>인입경로</th><th>출고가</th><th>이통사지원금</th><th>유통망지원금</th><th>-</th></tr></thead>
+            <tbody>
+              {rows.map((r,i)=>(
+                <tr key={i}>
+                  <td><input value={r.device||""} onChange={e=>{const n=[...rows];n[i].device=e.target.value;setRows(n);}}/></td>
+                  <td><input value={r.carrier||""} onChange={e=>{const n=[...rows];n[i].carrier=e.target.value;setRows(n);}}/></td>
+                  <td><input value={r.entryType||""} onChange={e=>{const n=[...rows];n[i].entryType=e.target.value;setRows(n);}}/></td>
+                  <td><input value={r.source||""} onChange={e=>{const n=[...rows];n[i].source=e.target.value;setRows(n);}}/></td>
+                  <td><input type="number" value={r.msrp||0} onChange={e=>{const n=[...rows];n[i].msrp=+e.target.value;setRows(n);}}/></td>
+                  <td><input type="number" value={r.carrierSubsidy||0} onChange={e=>{const n=[...rows];n[i].carrierSubsidy=+e.target.value;setRows(n);}}/></td>
+                  <td><input type="number" value={r.channelSubsidy||0} onChange={e=>{const n=[...rows];n[i].channelSubsidy=+e.target.value;setRows(n);}}/></td>
+                  <td><button onClick={()=>removeRow(r.id,i)}>삭제</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>{info}</p>
+        </div>
+      );
+    }
+
+    /* -------- 사용자 페이지 -------- */
+    function App() {
+      return <div className="p-6"><h1>단순계산기</h1><a href="#/admin">Admin</a></div>;
+    }
+
+    function Page(){ const route=useHashRoute(); return route==="/admin"?<Admin/>:<App/>; }
+    ReactDOM.createRoot(document.getElementById("root")).render(<Page/>);
+  </script>
+</body>
+</html>
